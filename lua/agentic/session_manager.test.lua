@@ -1090,6 +1090,94 @@ describe("agentic.SessionManager", function()
         end)
     end)
 
+    describe("_on_session_update: replayed environment info", function()
+        local environment = table.concat({
+            "<environment_info>",
+            "- Platform: Linux",
+            "</environment_info>",
+        }, "\n")
+
+        --- @type TestSpy
+        local write_environment_spy
+        --- @type TestSpy
+        local write_restoring_message_spy
+        --- @type agentic.SessionManager
+        local session
+
+        before_each(function()
+            write_environment_spy = spy.new(function() end)
+            write_restoring_message_spy = spy.new(function() end)
+
+            session = {
+                message_writer = {
+                    write_environment_info = write_environment_spy,
+                    write_restoring_message = write_restoring_message_spy,
+                },
+                agent = { provider_config = { name = "test-provider" } },
+                chat_history = { add_message = spy.new(function() end) },
+                widget = { get_visible_tab_id = function() end },
+                _on_session_update = SessionManager._on_session_update,
+            } --[[@as agentic.SessionManager]]
+        end)
+
+        for _, case in ipairs({
+            {
+                name = "renders a text chunk as environment info",
+                content = { type = "text", text = environment },
+            },
+            {
+                name = "renders an embedded resource as environment info",
+                content = {
+                    type = "resource",
+                    resource = {
+                        uri = "agentic://environment",
+                        mimeType = "text/plain",
+                        text = environment,
+                    },
+                },
+            },
+        }) do
+            it(case.name, function()
+                session:_on_session_update({
+                    sessionUpdate = "user_message_chunk",
+                    content = case.content,
+                }, true)
+
+                assert.spy(write_environment_spy).was.called(1)
+                assert.equal(environment, write_environment_spy.calls[1][2])
+                assert.spy(write_restoring_message_spy).was.called(0)
+                assert.spy(session.chat_history.add_message).was.called(0)
+            end)
+        end
+
+        it("ignores other embedded resources", function()
+            session:_on_session_update({
+                sessionUpdate = "user_message_chunk",
+                content = {
+                    type = "resource",
+                    resource = { uri = "file:///x.lua", text = "code" },
+                },
+            }, true)
+
+            assert.spy(write_environment_spy).was.called(0)
+            assert.spy(write_restoring_message_spy).was.called(0)
+        end)
+
+        it("keeps rendering ordinary user text as a message", function()
+            session:_on_session_update({
+                sessionUpdate = "user_message_chunk",
+                content = {
+                    type = "text",
+                    text = "mention <environment_info>",
+                },
+            }, true)
+
+            assert.spy(write_environment_spy).was.called(0)
+            assert.spy(write_restoring_message_spy).was.called(1)
+            assert.spy(session.chat_history.add_message).was.called(1)
+        end)
+    end)
+
     describe("on_tool_call_update: buffer reload", function()
         local Config = require("agentic.config")
         local DiffPreview = require("agentic.ui.diff_preview")
@@ -2261,6 +2349,7 @@ describe("agentic.SessionManager", function()
                 },
                 message_writer = {
                     write_message = function() end,
+                    write_environment_info = function() end,
                     write_finish_message = function() end,
                     destroy = function() end,
                 },
@@ -2394,6 +2483,51 @@ describe("agentic.SessionManager", function()
 
             after_each(function()
                 environment_stub:revert()
+            end)
+
+            it("renders the environment after the user message", function()
+                local session = make_session()
+                session._is_first_message = true
+                local order = {}
+                session.message_writer.write_message = function()
+                    order[#order + 1] = "message"
+                end
+                session.message_writer.write_environment_info = function(
+                    _self,
+                    text
+                )
+                    order[#order + 1] = "environment"
+                    assert.equal(environment, text)
+                end
+
+                session:_handle_input_submit("add a docstring to hello.py")
+                flush_schedule()
+                session:_handle_input_submit("now write the tests")
+                flush_schedule()
+
+                assert.same({ "message", "environment", "message" }, order)
+            end)
+
+            it("renders the hook text with the environment", function()
+                Config.hooks = Config.hooks or {}
+                Config.hooks.before_first_prompt = function()
+                    return "extra"
+                end
+                local session = make_session()
+                session._is_first_message = true
+                local rendered
+                session.message_writer.write_environment_info = function(
+                    _self,
+                    text
+                )
+                    rendered = text
+                end
+
+                session:_handle_input_submit("hi")
+                flush_schedule()
+                Config.hooks.before_first_prompt = nil
+
+                assert.equal(environment .. "\n\nextra", rendered)
             end)
 
             for _, case in ipairs({
@@ -2881,6 +3015,8 @@ describe("agentic.SessionManager one-shot lifecycle", function()
             assert.equal(manager, callback_manager)
             assert.is_nil(callback_err)
             assert.equal(case.session_id, manager.session_id)
+            -- Restored sessions may carry outdated environment info too.
+            assert.is_true(manager._is_first_message)
             assert.equal(case.kind == "new" and 1 or 0, agent.create_calls)
             assert.equal(case.kind == "load" and 1 or 0, agent.load_calls)
         end)

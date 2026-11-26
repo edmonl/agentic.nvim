@@ -232,23 +232,27 @@ describe("agentic.ui.ToolCallFold", function()
             )
         end)
 
-        it("does not apply options when folding is disabled", function()
-            Config.folding = {
-                tool_calls = {
-                    enabled = false,
-                    threshold = 5,
-                    fold_on_error = false,
-                },
-                agent_work = { enabled = false },
-            }
-            Fold.setup_window(winid, bufnr)
-            -- foldmethod default is "manual" so we cannot use that as
-            -- the marker; assert that foldtext was NOT set instead.
-            assert.is_not.equal(
-                vim.wo[winid].foldtext,
-                "v:lua.require'agentic.ui.tool_call_fold'.foldtext()"
-            )
-        end)
+        it(
+            "applies options when tool-call and agent-work folding are disabled",
+            function()
+                Config.folding = {
+                    tool_calls = {
+                        enabled = false,
+                        threshold = 5,
+                        fold_on_error = false,
+                    },
+                    agent_work = { enabled = false },
+                }
+                Fold.setup_window(winid, bufnr)
+
+                assert.equal(vim.wo[winid].foldmethod, "manual")
+                assert.is_true(vim.wo[winid].foldenable)
+                assert.equal(
+                    vim.wo[winid].foldtext,
+                    "v:lua.require'agentic.ui.tool_call_fold'.foldtext()"
+                )
+            end
+        )
 
         it("applies options when only agent-work folding is enabled", function()
             Config.folding = {
@@ -453,6 +457,53 @@ describe("agentic.ui.ToolCallFold", function()
             vim.api.nvim_win_call(winid, function()
                 assert.equal(vim.fn.foldclosed(10), -1)
             end)
+        end)
+    end)
+
+    describe("close_environment_range", function()
+        before_each(function()
+            vim.api.nvim_buf_set_lines(
+                bufnr,
+                0,
+                -1,
+                false,
+                { "header", "env 1", "env 2", "env 3", "after" }
+            )
+            Fold.setup_window(winid, bufnr)
+        end)
+
+        it("closes the range even when other folding is disabled", function()
+            Config.folding = {
+                tool_calls = {
+                    enabled = false,
+                    threshold = 5,
+                    fold_on_error = false,
+                },
+                agent_work = { enabled = false },
+            }
+
+            Fold.close_environment_range(bufnr, 2, 4)
+
+            vim.api.nvim_win_call(winid, function()
+                assert.equal(vim.fn.foldclosed(3), 2)
+                assert.equal(vim.fn.foldclosedend(3), 4)
+                assert.equal(vim.fn.foldclosed(5), -1)
+            end)
+        end)
+
+        it("labels the fold as environment info", function()
+            Fold.close_environment_range(bufnr, 2, 4)
+            vim.v.foldstart = 2
+            vim.v.foldend = 4
+            local result
+            vim.api.nvim_win_call(winid, function()
+                result = Fold.foldtext()
+            end)
+
+            assert.equal(
+                "  environment info folded - `zo` open | `zc` close",
+                result
+            )
         end)
     end)
 

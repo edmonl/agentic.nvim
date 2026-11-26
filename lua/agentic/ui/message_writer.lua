@@ -374,6 +374,42 @@ function MessageWriter:write_restoration_complete_message(update)
     self:_write_message(update, false, true)
 end
 
+--- Writes the first-prompt environment info as a folded block. Shared by the
+--- live submit and the session replay, so both render it the same way.
+--- Sits under the user header, outside agent-turn tracking.
+--- @param text string
+function MessageWriter:write_environment_info(text)
+    if text == "" then
+        return
+    end
+
+    self:_capture_scroll(self.bufnr)
+    self:_maybe_write_sender_header("user_message_chunk")
+
+    local lines = vim.split(text, "\n", { plain = true })
+    local block_start
+
+    BufHelpers.with_modifiable(self.bufnr, function()
+        if BufHelpers.is_buffer_empty(self.bufnr) then
+            block_start = 0
+        else
+            block_start = vim.api.nvim_buf_line_count(self.bufnr)
+        end
+        self:_append_lines(lines)
+        self:_append_lines({ "" })
+    end)
+
+    if block_start then
+        Fold.close_environment_range(
+            self.bufnr,
+            block_start + 1,
+            block_start + #lines
+        )
+    end
+
+    self:_apply_scroll(self.bufnr)
+end
+
 --- Appends message chunks to the last line and column in the chat buffer
 --- Some ACP providers stream chunks instead of full messages
 --- @param update agentic.acp.SessionUpdateMessage

@@ -2126,6 +2126,96 @@ describe("agentic.ui.MessageWriter", function()
         end)
     end)
 
+    describe("write_environment_info", function()
+        local Fold = require("agentic.ui.tool_call_fold")
+        --- @type agentic.UserConfig.Folding|nil
+        local saved_folding
+        local ENV = table.concat({
+            "<environment_info>",
+            "- Platform: Linux",
+            "- Shell: /bin/sh",
+            "</environment_info>",
+        }, "\n")
+
+        before_each(function()
+            saved_folding = Config.folding
+            Config.folding = {
+                tool_calls = {
+                    enabled = false,
+                    threshold = 5,
+                    fold_on_error = false,
+                },
+                agent_work = { enabled = false },
+            }
+            Fold.setup_window(winid, bufnr)
+        end)
+
+        after_each(function()
+            Config.folding = saved_folding --- @diagnostic disable-line: assign-type-mismatch
+        end)
+
+        it("writes the text under the user header and folds it", function()
+            writer:write_message(make_update("hello", "user_message_chunk"))
+            writer:write_environment_info(ENV)
+
+            local first = find_row("<environment_info>")
+            local last = find_row("</environment_info>")
+            local user_row = find_row("hello")
+            assert.is_not_nil(first)
+            assert.is_not_nil(last)
+            assert.is_not_nil(user_row)
+            assert.is_true(user_row < first)
+
+            vim.api.nvim_win_call(winid, function()
+                assert.equal(first + 1, vim.fn.foldclosed(first + 1))
+                assert.equal(last + 1, vim.fn.foldclosedend(first + 1))
+                assert.equal(-1, vim.fn.foldclosed(user_row + 1))
+            end)
+        end)
+
+        it("does not write a second user header", function()
+            writer:write_message(make_update("hello", "user_message_chunk"))
+            writer:write_environment_info(ENV)
+
+            local headers = 0
+            for _, line in ipairs(get_all_lines()) do
+                if line:match("^## .* User") then
+                    headers = headers + 1
+                end
+            end
+            assert.equal(1, headers)
+        end)
+
+        it("does not disturb the agent-work range of the turn", function()
+            Config.folding.agent_work.enabled = true
+            writer:write_message(make_update("hello", "user_message_chunk"))
+            writer:write_environment_info(ENV)
+            writer:write_message_chunk(
+                make_thought_update("first\nsecond\nthird")
+            )
+            writer:write_message_chunk(make_update("final answer"))
+            writer:write_finish_message({ stopReason = "end_turn" }, nil)
+
+            local env_row = find_row("<environment_info>")
+            local thought_row = find_row("🧠 first")
+            local answer_row = find_row("final answer")
+            assert.is_not_nil(env_row)
+            assert.is_not_nil(thought_row)
+            assert.is_not_nil(answer_row)
+            vim.api.nvim_win_call(winid, function()
+                assert.equal(env_row + 1, vim.fn.foldclosed(env_row + 1))
+                assert.is_true(
+                    vim.fn.foldclosedend(env_row + 1) < thought_row + 1
+                )
+                assert.equal(
+                    thought_row + 1,
+                    vim.fn.foldclosed(thought_row + 1)
+                )
+                assert.equal(-1, vim.fn.foldclosed(answer_row + 1))
+            end)
+        end)
+    end)
+
     describe("Fold integration", function()
         local Fold = require("agentic.ui.tool_call_fold")
         --- @type agentic.UserConfig.Folding|nil

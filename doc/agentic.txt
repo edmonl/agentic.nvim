@@ -843,9 +843,12 @@ owned by the current session is a no-op and never destroys it.
 
 System information ~
                                              *agentic-system-context*
-The first message of each session automatically includes platform
-info, shell/Neovim version, date, git status, and project root.
+The first message sent in each session, new or restored, automatically
+includes platform info, shell, Neovim version and server address, date,
+and initial working directory (flagged when inside a Git repository).
 This reduces time to first response by providing immediate context.
+The chat shows it as a folded block under the first message, in live and
+restored sessions.
 Extend it with the `before_first_prompt` hook, see |agentic-hooks|.
 
 Event hooks ~

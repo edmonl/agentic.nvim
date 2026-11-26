@@ -1,6 +1,8 @@
 local Config = require("agentic.config")
 
 local NS_AGENT_WORK = vim.api.nvim_create_namespace("agentic_agent_work_folds")
+local NS_ENVIRONMENT =
+    vim.api.nvim_create_namespace("agentic_environment_folds")
 
 --- @class agentic.ui.ToolCallFold
 local Fold = {}
@@ -80,13 +82,13 @@ function Fold.should_fold(opts)
     return result.all > threshold
 end
 
---- @return string
-function Fold.foldtext()
-    local folded = vim.v.foldend - vim.v.foldstart + 1
-    local bufnr = vim.api.nvim_get_current_buf()
+--- @param bufnr integer
+--- @param ns integer
+--- @return boolean marked True when a mark in `ns` spans the current fold
+local function is_marked_fold(bufnr, ns)
     local marks = vim.api.nvim_buf_get_extmarks(
         bufnr,
-        NS_AGENT_WORK,
+        ns,
         { vim.v.foldstart - 1, 0 },
         { vim.v.foldstart - 1, -1 },
         { details = true }
@@ -94,11 +96,24 @@ function Fold.foldtext()
     for _, mark in ipairs(marks) do
         local details = mark[4]
         if details and details.end_row == vim.v.foldend then
-            return string.format(
-                "  %d lines of agent work folded - `zo` open | `zO` open all | `zc` close",
-                folded
-            )
+            return true
         end
+    end
+    return false
+end
+
+--- @return string
+function Fold.foldtext()
+    local folded = vim.v.foldend - vim.v.foldstart + 1
+    local bufnr = vim.api.nvim_get_current_buf()
+    if is_marked_fold(bufnr, NS_ENVIRONMENT) then
+        return "  environment info folded - `zo` open | `zc` close"
+    end
+    if is_marked_fold(bufnr, NS_AGENT_WORK) then
+        return string.format(
+            "  %d lines of agent work folded - `zo` open | `zO` open all | `zc` close",
+            folded
+        )
     end
     return string.format("  %d lines folded - `zo` open | `zc` close", folded)
 end
@@ -108,9 +123,6 @@ local FOLDTEXT_EXPR = "v:lua.require'agentic.ui.tool_call_fold'.foldtext()"
 --- @param winid integer
 --- @param _bufnr integer
 function Fold.setup_window(winid, _bufnr)
-    if Fold.threshold() == nil and not Fold.agent_work_enabled() then
-        return
-    end
     if vim.wo[winid].foldmethod ~= "manual" then
         vim.wo[winid][0].foldmethod = "manual"
     end
@@ -162,6 +174,22 @@ function Fold.close_agent_work_range(bufnr, start_lnum, end_lnum)
         return
     end
     vim.api.nvim_buf_set_extmark(bufnr, NS_AGENT_WORK, start_lnum - 1, 0, {
+        end_row = end_lnum,
+        end_col = 0,
+        right_gravity = false,
+        end_right_gravity = false,
+    })
+end
+
+--- Always folds, independent of the tool-call and agent-work settings.
+--- @param bufnr integer
+--- @param start_lnum integer 1-indexed inclusive
+--- @param end_lnum integer 1-indexed inclusive
+function Fold.close_environment_range(bufnr, start_lnum, end_lnum)
+    if not Fold._close_range(bufnr, start_lnum, end_lnum) then
+        return
+    end
+    vim.api.nvim_buf_set_extmark(bufnr, NS_ENVIRONMENT, start_lnum - 1, 0, {
         end_row = end_lnum,
         end_col = 0,
         right_gravity = false,

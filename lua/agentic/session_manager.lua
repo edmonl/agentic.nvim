@@ -12,6 +12,9 @@ local SessionState = require("agentic.acp.session_state")
 local EnvironmentInfo = require("agentic.utils.environment_info")
 local Hooks = require("agentic.utils.hooks")
 
+--- URI of the environment info block when sent as an embedded resource
+local ENVIRONMENT_RESOURCE_URI = "agentic://environment"
+
 --- @class agentic.SessionManager
 --- @field session_id? string
 --- @field session_key? integer Registry key, assigned by SessionRegistry.create
@@ -305,10 +308,19 @@ end
 function SessionManager:_on_session_update(update, replaying)
     if update.sessionUpdate == "user_message_chunk" then
         if replaying then
-            local text = update.content
-                and update.content.type == "text"
-                and update.content.text
-            if text and text ~= "" then
+            local content = update.content
+            local text = content and content.type == "text" and content.text
+            local environment = text
+                    and vim.startswith(text, "<environment_info>")
+                    and text
+                or content
+                    and content.type == "resource"
+                    and content.resource
+                    and content.resource.uri == ENVIRONMENT_RESOURCE_URI
+                    and content.resource.text
+            if environment then
+                self.message_writer:write_environment_info(environment)
+            elseif text and text ~= "" then
                 self.message_writer:write_restoring_message(
                     ACPPayloads.generate_user_message(text)
                 )
@@ -558,10 +570,13 @@ function SessionManager:_handle_input_submit(input_text)
         text = input_text,
     })
 
+    --- @type string|nil
+    local environment
+
     if self._is_first_message then
         self._is_first_message = false
 
-        local environment = EnvironmentInfo.get_system_info()
+        environment = EnvironmentInfo.get_system_info()
         --- @type agentic.UserConfig.BeforeFirstPromptData
         local first_prompt_hook_data = {
             session_id = self.session_id,
@@ -593,7 +608,7 @@ function SessionManager:_handle_input_submit(input_text)
             prompt[#prompt + 1] = {
                 type = "resource",
                 resource = {
-                    uri = "agentic://environment",
+                    uri = ENVIRONMENT_RESOURCE_URI,
                     mimeType = "text/plain",
                     text = environment,
                 },
@@ -638,6 +653,10 @@ function SessionManager:_handle_input_submit(input_text)
 
     local user_message = ACPPayloads.generate_user_message(message_lines)
     self.message_writer:write_message(user_message)
+
+    if environment then
+        self.message_writer:write_environment_info(environment)
+    end
 
     --- @type agentic.ui.ChatHistory.UserMessage
     local user_msg = {
@@ -901,11 +920,13 @@ function SessionManager:complete_start(spec, result, err, callback)
     self.chat_history.timestamp = os.time()
     self:_apply_start_metadata(result.response)
 
+    -- A restored session may be stale too, so its first message gets fresh
+    -- environment info as well.
+    self._is_first_message = true
+
     if result.kind == "new" then
-        self._is_first_message = true
         self:_apply_initial_options()
     else
-        self._is_first_message = false
         self.chat_history.title = spec.title or ""
     end
 

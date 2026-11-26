@@ -160,9 +160,9 @@ _...and any future ACP-compatible provider._
 - **🔄 Agent Mode Switching** - Switch between ACP-supported agent modes with
   Shift-Tab (Similar to Claude, Gemini, Cursor-agent, etc)
   - `Default`, `Auto Accept`, `Plan mode`, etc... (depends on the provider)
-- **ℹ️ Smart Context** - Automatically includes system and project information
-  in the first message of each session, so the Agent don't spend time and tokens
-  gathering basic info
+- **ℹ️ Smart Context** - Automatically includes system information in the first
+  message of each session, so the Agent don't spend time and tokens gathering
+  basic info
 
 ## 🎥 Showcase
 
@@ -1031,17 +1031,13 @@ picker and session listing do not create a placeholder session.
 
 ### System Information
 
-Agentic automatically includes environment and project information in the first
-message of each session:
+Agentic automatically includes environment information in the first message
+sent in each session, new or restored:
 
 - Platform information (OS, version, architecture)
-- Shell and Neovim version
+- Shell, Neovim version, and Neovim server address
 - Current date
-- Git repository status (if applicable):
-  - Current branch
-  - Changed files
-  - Recent commits (last 3)
-- Project root path
+- Initial working directory, flagged when it is inside a Git repository
 
 This helps the AI Agent understand the context of the current project without
 having to run additional commands or grep through files, the goals is to reduce
